@@ -104,9 +104,17 @@ public final class ModScanner {
                         topLevel.add(entry);
                     }
                     ModEntry existing = mods.get(entry.modId());
-                    // Like jar-in-jar resolution, the newest copy of a mod wins when several jars carry it
-                    if (existing == null || newer(versions, entry.version(), existing.version())) {
+                    // Like jar-in-jar resolution, the newest copy of a mod wins when several jars carry it;
+                    // equal versions are merged so a classless outer wrapper does not hide its nested jar.
+                    if (existing == null) {
                         mods.put(entry.modId(), entry);
+                    } else {
+                        int cmp = compare(versions, entry.version(), existing.version());
+                        if (cmp > 0) {
+                            mods.put(entry.modId(), entry);
+                        } else if (cmp == 0) {
+                            mods.put(entry.modId(), existing.merge(entry));
+                        }
                     }
                 }
                 nested.addAll(reader.nestedJars(jar));
@@ -121,11 +129,14 @@ public final class ModScanner {
         }
     }
 
-    private static boolean newer(VersionScheme versions, String a, String b) {
+    private static int compare(VersionScheme versions, String a, String b) {
+        if (a.equals(b)) {
+            return 0;
+        }
         try {
-            return versions.compare(a, b) > 0;
+            return versions.compare(a, b);
         } catch (RuntimeException e) {
-            return false;
+            return -1;
         }
     }
 }

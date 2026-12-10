@@ -124,11 +124,11 @@ public final class LinkChecker {
 
     public PairReport check(ModEntry dependent, ModEntry dependency, String requiredRange, boolean alreadyOverridden)
             throws IOException {
-        Set<String> dependencyClasses = classesIn(dependency.jar());
+        Set<String> dependencyClasses = classesIn(dependency);
         if (dependency.isLoader()) {
             dependencyClasses.removeIf(cls -> !startsWithAny(cls, dependency.packages()));
         }
-        Set<String> dependentClasses = classesIn(dependent.jar());
+        Set<String> dependentClasses = classesIn(dependent);
         dependentClasses.removeAll(dependencyClasses);
         Pass pass = scan(dependent, dependentClasses, dependencyClasses, dependency.isLoader(), Collections.<String, String>emptyMap());
         Map<String, String> moves = findMoves(pass, dependent, dependentClasses, dependencyClasses);
@@ -148,7 +148,7 @@ public final class LinkChecker {
                       Map<String, String> moves) throws IOException {
         Pass pass = new Pass(dependentClasses, dependencyClasses, loader);
         for (String name : dependentClasses) {
-            ClassNode node = read(dependent.jar(), name, ClassReader.SKIP_FRAMES);
+            ClassNode node = read(dependent, name, ClassReader.SKIP_FRAMES);
             if (node == null) {
                 continue;
             }
@@ -170,8 +170,8 @@ public final class LinkChecker {
         return pass;
     }
 
-    private static ClassNode read(ModJar jar, String name, int flags) throws IOException {
-        byte[] bytes = jar.read(name + ".class");
+    private static ClassNode read(ModEntry mod, String name, int flags) throws IOException {
+        byte[] bytes = readEntry(mod, name + ".class");
         if (bytes == null) {
             return null;
         }
@@ -182,6 +182,16 @@ public final class LinkChecker {
             return null;
         }
         return node;
+    }
+
+    private static byte[] readEntry(ModEntry mod, String entry) throws IOException {
+        for (ModJar jar : mod.jars()) {
+            byte[] bytes = jar.read(entry);
+            if (bytes != null) {
+                return bytes;
+            }
+        }
+        return null;
     }
 
     /** Records which of its names it renamed. */
@@ -242,7 +252,7 @@ public final class LinkChecker {
             return moves;
         }
         for (String name : dependentClasses) {
-            ClassNode node = read(dependent.jar(), name, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
+            ClassNode node = read(dependent, name, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
             if (node == null) {
                 continue;
             }
@@ -258,15 +268,17 @@ public final class LinkChecker {
                 return moves;
             }
         }
-        for (String entry : dependent.jar().entryNames()) {
-            if (entry.endsWith(".class") || entry.endsWith("/")) {
-                continue;
-            }
-            dropMentioned(moves, entry);
-            if (isText(entry)) {
-                byte[] data = dependent.jar().read(entry);
-                if (data != null && data.length < 8 * 1024 * 1024) {
-                    dropMentioned(moves, new String(data, StandardCharsets.UTF_8));
+        for (ModJar jar : dependent.jars()) {
+            for (String entry : jar.entryNames()) {
+                if (entry.endsWith(".class") || entry.endsWith("/")) {
+                    continue;
+                }
+                dropMentioned(moves, entry);
+                if (isText(entry)) {
+                    byte[] data = jar.read(entry);
+                    if (data != null && data.length < 8 * 1024 * 1024) {
+                        dropMentioned(moves, new String(data, StandardCharsets.UTF_8));
+                    }
                 }
             }
         }
@@ -352,7 +364,7 @@ public final class LinkChecker {
         Pass recheck = new Pass(pass.dependentClasses, pass.dependencyClasses, loader);
         for (Map.Entry<String, List<Patch>> entry : byClass.entrySet()) {
             String where = entry.getKey().replace('/', '.');
-            byte[] bytes = dependent.jar().read(entry.getKey() + ".class");
+            byte[] bytes = readEntry(dependent, entry.getKey() + ".class");
             if (bytes == null) {
                 pass.problem(Problem.Kind.UNSAFE_PATCH, where, where, "the class could not be read back");
                 continue;
@@ -688,11 +700,13 @@ public final class LinkChecker {
         return null;
     }
 
-    private static Set<String> classesIn(ModJar jar) throws IOException {
+    private static Set<String> classesIn(ModEntry mod) throws IOException {
         Set<String> classes = new HashSet<>();
-        for (String entry : jar.entryNames()) {
-            if (entry.endsWith(".class") && !entry.startsWith("META-INF/") && !entry.endsWith("module-info.class")) {
-                classes.add(entry.substring(0, entry.length() - 6));
+        for (ModJar jar : mod.jars()) {
+            for (String entry : jar.entryNames()) {
+                if (entry.endsWith(".class") && !entry.startsWith("META-INF/") && !entry.endsWith("module-info.class")) {
+                    classes.add(entry.substring(0, entry.length() - 6));
+                }
             }
         }
         return classes;
