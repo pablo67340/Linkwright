@@ -39,6 +39,7 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 <li><strong>Fields and getters:</strong> a field was swapped for a getter or setter method, or the other way around. Linkwright uses whichever one exists now.</li>
 <li><strong>Renamed getters:</strong> a method like <code>getName()</code> was renamed to <code>name()</code>, or back. Linkwright follows the new name.</li>
 <li><strong>Moved classes:</strong> a class moved to another package in the same mod. Linkwright points the mod at its new home.</li>
+<li><strong>Renamed classes:</strong> a class was renamed, like <code>FluidRegistry</code> becoming <code>CBFluids</code>. When exactly one class next to it has everything the mod uses, Linkwright follows the new name.</li>
 <li><strong>Static changes:</strong> a method became static, or stopped being static. Linkwright adjusts the call to match.</li>
 <li><strong>Duplicate mods:</strong> the same mod is in your mods folder twice, usually an old version left behind after an update. Linkwright keeps the copy you added last, even if it is the older version, and disables the other by renaming it to <code>.jar.disabled</code>. Your launcher shows it as a disabled mod, so you can turn it back on. If Linkwright can't tell which copy came last, it leaves both and tells you.</li>
 </ul>
@@ -72,10 +73,10 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 <h2>Which File to Download</h2>
 
 <ul>
-<li><strong>Forge 1.17.1 and newer, or any NeoForge:</strong> <code>linkwright-1.3.1.jar</code></li>
-<li><strong>Forge 1.13.2 to 1.16.5:</strong> <code>linkwright-1.13-1.16.5-1.3.1.jar</code></li>
-<li><strong>Forge 1.7.10 to 1.12.2:</strong> <code>linkwright-1.7.10-1.12.2-1.3.1.jar</code></li>
-<li><strong>Fabric, any version:</strong> <code>linkwright-fabric-1.3.1.jar</code></li>
+<li><strong>Forge 1.17.1 and newer, or any NeoForge:</strong> <code>linkwright-1.4.0.jar</code></li>
+<li><strong>Forge 1.13.2 to 1.16.5:</strong> <code>linkwright-1.13-1.16.5-1.4.0.jar</code></li>
+<li><strong>Forge 1.7.10 to 1.12.2:</strong> <code>linkwright-1.7.10-1.12.2-1.4.0.jar</code></li>
+<li><strong>Fabric, any version:</strong> <code>linkwright-fabric-1.4.0.jar</code></li>
 </ul>
 
 <p>The CurseForge app picks the right one for you.</p>
@@ -94,7 +95,7 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 
 <p>Add this argument:</p>
 
-<p><code>-javaagent:mods/linkwright-fabric-1.3.1.jar</code></p>
+<p><code>-javaagent:mods/linkwright-fabric-1.4.0.jar</code></p>
 
 <p>If your file has a different version number, change the name to match. If it doesn't work, use the full path to the file instead, and avoid spaces in the path if you can.</p>
 
@@ -102,7 +103,7 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 <li><strong>Prism Launcher or MultiMC:</strong> Edit Instance, then Settings, then the Java tab. Tick "JVM arguments" and add it there.</li>
 <li><strong>Minecraft Launcher:</strong> Installations, then Edit, then More Options. Add it to the start of JVM Arguments.</li>
 <li><strong>Other launchers:</strong> look for "JVM arguments" or "Java arguments" in the profile settings.</li>
-<li><strong>Servers:</strong> add it to your start command before <code>-jar</code>, for example <code>java -javaagent:mods/linkwright-fabric-1.3.1.jar -Xmx4G -jar fabric-server-launch.jar nogui</code></li>
+<li><strong>Servers:</strong> add it to your start command before <code>-jar</code>, for example <code>java -javaagent:mods/linkwright-fabric-1.4.0.jar -Xmx4G -jar fabric-server-launch.jar nogui</code></li>
 </ul>
 
 <p>To check it worked, look for lines starting with "Linkwright" in your log. If you see "Linkwright is installed but not active", the argument is missing or the file name doesn't match. The message shows the exact argument to use.</p>
@@ -114,6 +115,7 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 <ul>
 <li><code>mode</code>: <code>"auto"</code> fixes and approves (default), <code>"report"</code> only writes the report, <code>"off"</code> does nothing.</li>
 <li><code>bridgeCalls</code>: set to <code>false</code> to only approve mods that match exactly, with no fixes.</li>
+<li><code>followRenames</code>: set to <code>false</code> to only follow classes that kept their name.</li>
 <li><code>ignore</code>: mod pairs to leave alone, written as <code>"modA-&gt;modB"</code> or <code>"modA-&gt;neoforge"</code>.</li>
 <li><code>disableDuplicates</code>: set to <code>false</code> to only warn about duplicate mods instead of disabling the older copy.</li>
 <li><code>olderLoaderBuilds</code>: set to <code>false</code> to leave mods alone when they ask for a later build of your loader.</li>
@@ -124,7 +126,7 @@ for small gaps: a mod that asks for NeoForge 21.1.266 when you have 21.1.265 is 
 
 <ul>
 <li>It checks that mods fit together, not what the code does. A method that works differently but looks the same will still pass.</li>
-<li>Methods that were removed, or renamed to something new, can't be fixed. Moved classes are only followed when they keep their name.</li>
+<li>Methods that were removed, or renamed to something new, can't be fixed. Renamed classes are only followed inside the same package, when their fields and methods leave no doubt.</li>
 <li>If a mod needs a newer release of your loader, such as NeoForge 21.2 when you have 21.1, Linkwright leaves it alone. 
 Update your loader instead. Only later builds of the same release, where just the last number differs, are checked.</li>
 </ul>

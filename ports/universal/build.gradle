@@ -28,6 +28,8 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'org.apache.logging.log4j:log4j-core:2.17.0'
+    // The pack scan test sees the event bus the way Linkwright does inside a real launch
+    testRuntimeOnly('net.neoforged:bus:8.0.5') { transitive = false }
 }
 
 tasks.named('compileTestJava', JavaCompile).configure {

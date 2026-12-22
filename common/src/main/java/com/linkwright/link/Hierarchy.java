@@ -148,16 +148,40 @@ public final class Hierarchy {
                 }
                 continue;
             }
-            Class<?> jdk = jdkClass(cls);
-            if (jdk != null) {
-                if (inJdk.test(jdk)) {
+            Class<?> visible = visibleClass(cls);
+            if (visible == null) {
+                unknown = true;
+                continue;
+            }
+            try {
+                if (inJdk.test(visible)) {
                     return Resolution.FOUND;
                 }
-            } else {
+            } catch (Throwable t) {
+                // Reflection on a library whose own dependencies are absent; it settles nothing
                 unknown = true;
             }
         }
         return unknown ? Resolution.UNKNOWN : Resolution.MISSING;
+    }
+
+    /**
+     * A JDK class, or a library the launcher itself runs on, such as NeoForge's event bus, which
+     * every event class extends but no mod jar contains. Only classes Linkwright's own loader can
+     * already see are looked at, and none is initialized. Game classes are never loaded this way.
+     */
+    static Class<?> visibleClass(String internalName) {
+        if (isJdkName(internalName)) {
+            return jdkClass(internalName);
+        }
+        if (internalName.startsWith("net/minecraft/") || internalName.startsWith("com/mojang/")) {
+            return null;
+        }
+        try {
+            return Class.forName(internalName.replace('/', '.'), false, Hierarchy.class.getClassLoader());
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** The indexed method a reference resolves to, nearest declaration first; {@code null} when it is not indexed. */

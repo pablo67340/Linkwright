@@ -120,8 +120,10 @@ configure(portProjects) {
         useJUnitPlatform()
         maxHeapSize = '1G'
         // Point at a real instance to run the pack scan test: -Plinkwright.testGameDir=...
-        if (project.hasProperty('linkwright.testGameDir')) {
-            systemProperty 'linkwright.testGameDir', project.property('linkwright.testGameDir')
+        ['linkwright.testGameDir', 'linkwright.libraries', 'linkwright.dist', 'linkwright.neoforge'].each { key ->
+            if (project.hasProperty(key)) {
+                systemProperty key, project.property(key)
+            }
         }
         testLogging { showStandardStreams = true; exceptionFormat = 'full' }
     }

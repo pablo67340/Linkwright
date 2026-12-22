@@ -7,6 +7,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -44,14 +45,26 @@ public final class LinkChecker {
     /** Patched pairs are only ever approved once {@link PatchVerifier} has run, which needs ASM's analysis package. */
     private static final boolean VERIFIER_AVAILABLE = verifierAvailable();
 
+    /**
+     * For a member of the dependency whose lookup runs into a supertype nobody can see. The
+     * dependency is the part that changed, so its members are never assumed present.
+     */
+    static final String UNCONFIRMED = "the lookup reaches a supertype that is not installed or not visible, so it cannot be confirmed";
+
     private final ClassIndex index;
     private final Hierarchy hierarchy;
     private final BridgeFinder bridgeFinder;
+    private final boolean followRenames;
 
     public LinkChecker(Hierarchy hierarchy) {
+        this(hierarchy, true);
+    }
+
+    public LinkChecker(Hierarchy hierarchy, boolean followRenames) {
         this.hierarchy = hierarchy;
         this.index = hierarchy.index();
         this.bridgeFinder = new BridgeFinder(hierarchy);
+        this.followRenames = followRenames;
     }
 
     /** Mutable state for checking one pair. */
@@ -130,10 +143,12 @@ public final class LinkChecker {
         }
         Set<String> dependentClasses = classesIn(dependent.jar());
         dependentClasses.removeAll(dependencyClasses);
-        Pass pass = scan(dependent, dependentClasses, dependencyClasses, dependency.isLoader(), Collections.<String, String>emptyMap());
-        Map<String, String> moves = findMoves(pass, dependent, dependentClasses, dependencyClasses);
+        Pass pass = scan(dependent, dependentClasses, dependencyClasses, dependency.isLoader(),
+                Collections.<String, String>emptyMap(), Collections.<String, String>emptyMap());
+        Map<String, String> renames = new HashMap<>();
+        Map<String, String> moves = findMoves(pass, dependent, dependentClasses, dependencyClasses, renames);
         if (!moves.isEmpty()) {
-            pass = scan(dependent, dependentClasses, dependencyClasses, dependency.isLoader(), moves);
+            pass = scan(dependent, dependentClasses, dependencyClasses, dependency.isLoader(), moves, renames);
         }
         if (pass.problems.isEmpty() && !pass.patches.isEmpty()) {
             verify(pass, dependent, dependency.isLoader());
@@ -143,9 +158,12 @@ public final class LinkChecker {
                 pass.checked, pass.unverifiable);
     }
 
-    /** Checks every class of the dependent, as it will look once {@code moves} are applied. */
+    /**
+     * Checks every class of the dependent, as it will look once {@code moves} are applied.
+     * {@code renames} holds, for moves that are renames, the members that matched.
+     */
     private Pass scan(ModEntry dependent, Set<String> dependentClasses, Set<String> dependencyClasses, boolean loader,
-                      Map<String, String> moves) throws IOException {
+                      Map<String, String> moves, Map<String, String> renames) throws IOException {
         Pass pass = new Pass(dependentClasses, dependencyClasses, loader);
         for (String name : dependentClasses) {
             ClassNode node = read(dependent.jar(), name, ClassReader.SKIP_FRAMES);
@@ -158,10 +176,14 @@ public final class LinkChecker {
                 node.accept(Asm.remapping(remapped, remapper));
                 if (!remapper.hits.isEmpty()) {
                     Map<String, String> used = new LinkedHashMap<>();
+                    Map<String, String> matched = new LinkedHashMap<>();
                     for (String old : remapper.hits) {
                         used.put(old, moves.get(old));
+                        if (renames.containsKey(old)) {
+                            matched.put(old, renames.get(old));
+                        }
                     }
-                    addPatch(pass, name + "|move", new ClassMove(name, used));
+                    addPatch(pass, name + "|move", new ClassMove(name, used, matched));
                     node = remapped;
                 }
             }
@@ -206,11 +228,13 @@ public final class LinkChecker {
      * Missing dependency classes that now live elsewhere in the dependency: exactly one public
      * class there has the same simple name. A move is dropped if anything refers to the old name
      * in a way that cannot be rewritten: a mixin (applied from the jar as written), or a string
-     * or resource that reflection could look the name up from.
+     * or resource that reflection could look the name up from. Classes no longer found under
+     * their simple name are tried as renames, see {@link #findRenames}.
      */
     private Map<String, String> findMoves(Pass pass, ModEntry dependent, Set<String> dependentClasses,
-                                          Set<String> dependencyClasses) throws IOException {
+                                          Set<String> dependencyClasses, Map<String, String> renames) throws IOException {
         Map<String, String> moves = new LinkedHashMap<>();
+        List<String> unnamed = new ArrayList<>();
         Map<String, List<String>> bySimpleName = null;
         for (Problem problem : pass.problems.values()) {
             if (problem.kind != Problem.Kind.MISSING_CLASS) {
@@ -230,13 +254,23 @@ public final class LinkChecker {
                 }
             }
             List<String> candidates = bySimpleName.get(simpleName(old));
-            if (candidates == null || candidates.size() != 1 || index.contains(old)) {
+            if (index.contains(old)) {
+                continue;
+            }
+            if (candidates == null) {
+                unnamed.add(old);
+                continue;
+            }
+            if (candidates.size() != 1) {
                 continue;
             }
             ClassInfo moved = index.info(candidates.get(0));
             if (moved != null && (moved.access & Opcodes.ACC_PUBLIC) != 0) {
                 moves.put(old, moved.name);
             }
+        }
+        if (followRenames && !unnamed.isEmpty()) {
+            findRenames(unnamed, dependent, dependentClasses, dependencyClasses, moves, renames);
         }
         if (moves.isEmpty()) {
             return moves;
@@ -271,6 +305,198 @@ public final class LinkChecker {
             }
         }
         return moves;
+    }
+
+    /**
+     * Missing dependency classes that were renamed: exactly one public class in the same package
+     * declares every member the dependent uses of the old one, with the same name, descriptor and
+     * static-ness. At least one of those members has to set classes apart, a field or a method that
+     * takes or returns something, so a class used only as a type, through a constructor or through
+     * {@code ()V} methods is never renamed. Neither is one the dependent extends or implements, or
+     * one whose candidate the dependent already uses under the new name.
+     */
+    private void findRenames(List<String> missing, ModEntry dependent, Set<String> dependentClasses,
+                             Set<String> dependencyClasses, Map<String, String> moves, Map<String, String> renames)
+            throws IOException {
+        Map<String, Usage> usages = new LinkedHashMap<>();
+        for (String old : missing) {
+            if (old.indexOf('$') < 0) {
+                usages.put(old, new Usage());
+            }
+        }
+        if (usages.isEmpty()) {
+            return;
+        }
+        Set<String> referenced = new HashSet<>();
+        for (String name : dependentClasses) {
+            ClassNode node = read(dependent.jar(), name, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
+            if (node == null) {
+                continue;
+            }
+            NameRecorder recorder = new NameRecorder();
+            node.accept(Asm.remapping(new ClassNode(), recorder));
+            referenced.addAll(recorder.names);
+            for (String supertype : node.interfaces) {
+                markSupertype(usages, supertype);
+            }
+            markSupertype(usages, node.superName);
+            for (MethodNode method : node.methods) {
+                for (AbstractInsnNode insn : Asm.instructions(method.instructions)) {
+                    if (insn instanceof FieldInsnNode) {
+                        FieldInsnNode field = (FieldInsnNode) insn;
+                        Usage usage = usages.get(field.owner);
+                        if (usage != null) {
+                            boolean isStatic = field.getOpcode() == Opcodes.GETSTATIC || field.getOpcode() == Opcodes.PUTSTATIC;
+                            usage.field(field.name, field.desc, isStatic);
+                        }
+                    } else if (insn instanceof MethodInsnNode) {
+                        MethodInsnNode call = (MethodInsnNode) insn;
+                        Usage usage = usages.get(call.owner);
+                        if (usage != null) {
+                            usage.method(call.name, call.desc, call.getOpcode() == Opcodes.INVOKESTATIC, call.itf);
+                        }
+                    } else if (insn instanceof LdcInsnNode) {
+                        handleUse(usages, ((LdcInsnNode) insn).cst);
+                    } else if (insn instanceof InvokeDynamicInsnNode) {
+                        InvokeDynamicInsnNode indy = (InvokeDynamicInsnNode) insn;
+                        handleUse(usages, indy.bsm);
+                        for (Object arg : indy.bsmArgs) {
+                            handleUse(usages, arg);
+                        }
+                    }
+                }
+            }
+        }
+
+        Map<String, String> found = new LinkedHashMap<>();
+        Map<String, Integer> claims = new HashMap<>();
+        for (Map.Entry<String, Usage> entry : usages.entrySet()) {
+            String old = entry.getKey();
+            Usage usage = entry.getValue();
+            if (usage.supertype || usage.conflicting || usage.evidence().isEmpty()) {
+                continue;
+            }
+            String match = null;
+            int matches = 0;
+            for (String cls : dependencyClasses) {
+                if (cls.indexOf('$') >= 0 || !packageOf(cls).equals(packageOf(old)) || referenced.contains(cls)) {
+                    continue;
+                }
+                ClassInfo info = index.info(cls);
+                if (info != null && (info.access & Opcodes.ACC_PUBLIC) != 0 && usage.matches(info)) {
+                    match = cls;
+                    matches++;
+                }
+            }
+            if (matches == 1) {
+                found.put(old, match);
+                claims.merge(match, 1, Integer::sum);
+            }
+        }
+        for (Map.Entry<String, String> entry : found.entrySet()) {
+            if (claims.get(entry.getValue()) == 1 && !moves.containsValue(entry.getValue())) {
+                moves.put(entry.getKey(), entry.getValue());
+                renames.put(entry.getKey(), String.join(", ", usages.get(entry.getKey()).evidence()));
+            }
+        }
+    }
+
+    private static void markSupertype(Map<String, Usage> usages, String name) {
+        Usage usage = name == null ? null : usages.get(name);
+        if (usage != null) {
+            usage.supertype = true;
+        }
+    }
+
+    private static void handleUse(Map<String, Usage> usages, Object constant) {
+        if (!(constant instanceof Handle)) {
+            return;
+        }
+        Handle handle = (Handle) constant;
+        Usage usage = usages.get(handle.getOwner());
+        if (usage == null) {
+            return;
+        }
+        int tag = handle.getTag();
+        if (tag <= Opcodes.H_PUTSTATIC) {
+            usage.field(handle.getName(), handle.getDesc(), tag == Opcodes.H_GETSTATIC || tag == Opcodes.H_PUTSTATIC);
+        } else {
+            usage.method(handle.getName(), handle.getDesc(), tag == Opcodes.H_INVOKESTATIC,
+                    tag == Opcodes.H_INVOKEINTERFACE ? Boolean.TRUE : null);
+        }
+    }
+
+    /** What the dependent uses of one missing class, keyed like {@link ClassInfo}'s members. */
+    private static final class Usage {
+        final Map<String, Boolean> fields = new LinkedHashMap<>();
+        final Map<String, Boolean> methods = new LinkedHashMap<>();
+        boolean supertype;
+        boolean conflicting;
+        boolean interfaceCall;
+        boolean classCall;
+
+        void field(String name, String desc, boolean isStatic) {
+            record(fields, name + ":" + desc, isStatic);
+        }
+
+        /** @param itf whether the call names an interface; {@code null} when a method handle does not say */
+        void method(String name, String desc, boolean isStatic, Boolean itf) {
+            record(methods, name + desc, isStatic);
+            if (Boolean.TRUE.equals(itf)) {
+                interfaceCall = true;
+            } else if (itf != null) {
+                classCall = true;
+            }
+        }
+
+        private void record(Map<String, Boolean> members, String key, boolean isStatic) {
+            Boolean before = members.put(key, isStatic);
+            if (before != null && before != isStatic) {
+                conflicting = true;
+            }
+        }
+
+        /** The members that set one class apart from another; empty when there are none. */
+        List<String> evidence() {
+            List<String> names = new ArrayList<>();
+            for (String key : fields.keySet()) {
+                names.add(key.substring(0, key.indexOf(':')));
+            }
+            for (String key : methods.keySet()) {
+                if (!key.startsWith("<init>") && !key.endsWith("()V")) {
+                    names.add(key.substring(0, key.indexOf('(')) + "()");
+                }
+            }
+            return names;
+        }
+
+        boolean matches(ClassInfo info) {
+            if (interfaceCall && (classCall || !info.isInterface()) || classCall && info.isInterface()) {
+                return false;
+            }
+            return declares(info.fields, fields) && declares(info.methods, methods);
+        }
+
+        private static boolean declares(Map<String, ClassInfo.Member> declared, Map<String, Boolean> used) {
+            for (Map.Entry<String, Boolean> entry : used.entrySet()) {
+                ClassInfo.Member member = declared.get(entry.getKey());
+                if (member == null || (member.access() & Opcodes.ACC_PUBLIC) == 0 || member.isStatic() != entry.getValue()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /** Collects every class name a class refers to, without changing any. */
+    private static final class NameRecorder extends Remapper {
+        final Set<String> names = new HashSet<>();
+
+        @Override
+        public String map(String internalName) {
+            names.add(internalName);
+            return internalName;
+        }
     }
 
     private static boolean verifierAvailable() {
@@ -478,6 +704,10 @@ public final class LinkChecker {
         Hierarchy.Resolution resolution = hierarchy.resolveMethod(owner, name, desc);
         pass.resolution(resolution);
         String subject = owner.replace('/', '.') + "." + name + desc;
+        if (resolution == Hierarchy.Resolution.UNKNOWN) {
+            pass.problem(Problem.Kind.MISSING_METHOD, subject, where, UNCONFIRMED);
+            return;
+        }
         String mismatch = null;
         if (resolution == Hierarchy.Resolution.FOUND && call != null) {
             mismatch = mismatch(hierarchy.findMethod(owner, name, desc), call.getOpcode() == Opcodes.INVOKESTATIC, caller);
@@ -568,6 +798,10 @@ public final class LinkChecker {
         }
         Hierarchy.Resolution resolution = hierarchy.resolveField(owner, name, desc);
         pass.resolution(resolution);
+        if (resolution == Hierarchy.Resolution.UNKNOWN) {
+            pass.problem(Problem.Kind.MISSING_FIELD, owner.replace('/', '.') + "." + name + ":" + desc, where, UNCONFIRMED);
+            return;
+        }
         String mismatch = null;
         if (resolution == Hierarchy.Resolution.FOUND && access != null) {
             boolean staticAccess = access.getOpcode() == Opcodes.GETSTATIC || access.getOpcode() == Opcodes.PUTSTATIC;

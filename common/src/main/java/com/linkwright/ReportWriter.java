@@ -71,8 +71,7 @@ final class ReportWriter {
             out.append("  Decision: ").append(r.decision.label).append('\n');
             out.append("  Checked:  ").append(r.linksChecked).append(" links");
             if (r.unverifiable > 0) {
-                out.append(" (").append(r.unverifiable).append(" resolve into Minecraft, ").append(loaderName)
-                        .append(" or a library and are assumed present)");
+                out.append(" (").append(r.unverifiable).append(" could not be confirmed)");
             }
             out.append('\n');
             if (!r.patches.isEmpty()) {

@@ -158,6 +158,7 @@ built for a newer Java than the game runs on, which would otherwise crash with a
 | A getter was renamed record-style, such as `getName()` to `name()`, or back | Calls the new name, and renames the dependent mod's own implementations that the dependency calls |
 | A method or constructor lost parameters | Drops the arguments that are no longer needed, when only one choice of which ones fits |
 | A class moved to another package in the same mod | Points every reference at the new package, unless a mixin, a string or a resource file mentions the old name |
+| A class renamed in the same package (`FluidRegistry` to `CBFluids`) | Points every reference at the new name when exactly one public class there declares every field and method the mod uses, with the same types and static-ness, and at least one of them is a field or a method that takes or returns something. Same exceptions as a moved class, and never for a class the mod extends or implements |
 | A method became static, or stopped being static | Drops the unused receiver, passes the first argument as the receiver or the receiver as the first argument, or calls the class's single shared instance |
 | A class became an interface, or the other way around | Switches the call instruction to match |
 
@@ -189,13 +190,16 @@ for this reason, since Forge 1.13.2 and 1.14.4 do not put it on the classpath.
 - **Check behaviour.** A method that keeps its signature but changes what it does still passes.
 - **Follow arbitrary renames.** Apart from the getter styles above, a removed method with no
   same-named replacement cannot be adapted. A moved class is followed only when it keeps its
-  name, and only inside the dependency's own package tree.
+  name, and only inside the dependency's own package tree. A renamed class is followed only
+  inside its own package, and only when its members single it out.
 
-Links that lead into libraries Linkwright cannot see (for example DataFixerUpper or fastutil) are
-assumed present and counted separately in the report. The one exception is a class that has to
-implement one of the dependency's abstract methods: if one of its supertypes comes from a mod that
-is not installed, nobody can tell whether that supertype implements the method, so the rule is
-refused. Calls made from mixin classes, or through method handles, can be verified but not
+Only links into the dependency are checked, and none of them is assumed present. When a member of
+the dependency would have to come from a supertype Linkwright cannot see, such as a library that is
+neither installed as a mod nor part of the launcher, the rule is refused. Libraries the launcher
+runs on, such as NeoForge's event bus, are looked up directly. The same goes for a class that has
+to implement one of the dependency's abstract methods: if one of its supertypes comes from a mod
+that is not installed, nobody can tell whether that supertype implements the method, so the rule
+is refused. Calls made from mixin classes, or through method handles, can be verified but not
 adapted.
 
 ## Installing
@@ -216,7 +220,7 @@ earlier, as a Java agent. Add this JVM argument once:
 - **Prism Launcher or MultiMC:** Edit Instance, Settings, Java tab. Tick "JVM arguments" and add it.
 - **Minecraft Launcher:** Installations, Edit, More Options. Add it to the start of JVM Arguments.
 - **Servers:** add it before `-jar`, for example
-  `java -javaagent:mods/linkwright-fabric-1.3.1.jar -Xmx4G -jar fabric-server-launch.jar nogui`.
+  `java -javaagent:mods/linkwright-fabric-1.4.0.jar -Xmx4G -jar fabric-server-launch.jar nogui`.
 
 If the relative path does not work, use the full path to the jar. Without the argument, the log
 says "Linkwright is installed but not active" along with the exact argument to add.
@@ -241,6 +245,7 @@ Linkwright fixes version rules between mods, not differences between your client
 | --- | --- | --- |
 | `mode` | `"auto"` | `auto` approves verified rules and applies adapters; `report` only writes the report; `off` does nothing |
 | `bridgeCalls` | `true` | Apply adapters. When `false`, any changed link is a problem |
+| `followRenames` | `true` | Follow a class renamed inside its package. When `false`, only classes that kept their name are followed |
 | `ignore` | `[]` | Rules to leave alone, as `"dependent->dependency"`, such as `"somemod->create"` or `"othermod->neoforge"` |
 | `disableDuplicates` | `true` | Disable older copies of a mod that is in the mods folder more than once (see [Duplicate mods](#duplicate-mods)) |
 | `olderLoaderBuilds` | `true` | Check mods that ask for a later build of the installed loader, differing only in the last number (see [Loader version rules](#loader-version-rules)) |

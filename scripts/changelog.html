@@ -1,24 +1,36 @@
-<h2>Linkwright 1.3.1</h2>
+<h2>Linkwright 1.4.0</h2>
 
-<h3>New: Mods That Ask for a Slightly Newer Loader</h3>
+<h3>New: Renamed Classes</h3>
 <ul>
-<li>Many mods ask for the exact loader build they were made with as the minimum, so a mod made on NeoForge 21.1.266 refuses to load on 21.1.265 even when nothing it uses changed.</li>
-<li>Linkwright now checks these too. When your loader differs from the version the mod asks for only in the last number, it checks every class, method, field and mixin target the mod uses in the loader, and lets the mod load if all of them are there.</li>
-<li>Works the same on NeoForge, Forge and Fabric Loader, for example Fabric Loader 0.16.9 when a mod asks for 0.16.10.</li>
+<li>Mods sometimes rename a class between versions, such as Create: Bitterballen 1.1.0 turning <code>FluidRegistry</code> into <code>CBFluids</code>. Addons built against the old name used to stop the game from loading.</li>
+<li>Linkwright now follows the new name when exactly one class in the same package has every field and method the addon uses, with the same types.</li>
+<li>The report shows each rename and the members it matched on, for example <code>FluidRegistry is now CBFluids (renamed, matched on FRYING_OIL)</code>.</li>
 </ul>
 
 <h3>Safe by Design</h3>
 <ul>
-<li>If the mod uses anything that only exists in the newer build, Linkwright leaves the error in place.</li>
-<li>A mod that needs a newer release of your loader, such as NeoForge 21.2 when you have 21.1, is still left alone. Update your loader for those.</li>
+<li>If two classes could be the new one, or the addon only uses something every class has, Linkwright leaves the error in place.</li>
+<li>No rename when a mixin, a string or a resource file mentions the old name, or when the addon extends the old class.</li>
+<li>Every renamed link is checked again and the patched code is verified before the mod is allowed to load.</li>
+</ul>
+
+<h3>Stricter Checks</h3>
+<ul>
+<li>Members of the other mod are no longer assumed present when Linkwright cannot see where they come from. Those rules are now left alone instead of approved.</li>
+<li>A class that implements one of the other mod's methods is refused when part of it comes from a mod that is not installed.</li>
+</ul>
+
+<h3>CurseforgeSync</h3>
+<ul>
+<li>On Forge and NeoForge, Linkwright waits for CurseforgeSync to finish downloading before it reads the mods folder, so mods synced on first launch are checked too.</li>
 </ul>
 
 <h3>New Setting</h3>
 <ul>
-<li><code>olderLoaderBuilds</code> in <code>config/linkwright.toml</code>: set it to <code>false</code> to turn this off.</li>
+<li><code>followRenames</code> in <code>config/linkwright.toml</code>: set it to <code>false</code> to only follow classes that kept their name.</li>
 </ul>
 
 <h3>Fabric Users</h3>
 <ul>
-<li>The Java argument uses the new file name: <code>-javaagent:mods/linkwright-fabric-1.3.1.jar</code></li>
+<li>The Java argument uses the new file name: <code>-javaagent:mods/linkwright-fabric-1.4.0.jar</code></li>
 </ul>

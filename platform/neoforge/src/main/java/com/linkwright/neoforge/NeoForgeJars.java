@@ -21,7 +21,7 @@ public final class NeoForgeJars {
         List<Path> jars = new ArrayList<>();
         if (libraryDir == null || neoForgeVersion == null) {
             LwLog.debug("Minecraft jars not located (libraries=" + libraryDir + ", mc=" + mcVersion + ", neoform="
-                    + neoFormVersion + ", neoforge=" + neoForgeVersion + "); vanilla links will be assumed present");
+                    + neoFormVersion + ", neoforge=" + neoForgeVersion + "); rules whose checks pass through vanilla classes will be refused");
             return jars;
         }
         String side = dist == Dist.CLIENT ? "client" : "server";

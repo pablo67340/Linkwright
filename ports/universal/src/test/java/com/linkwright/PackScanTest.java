@@ -24,12 +24,15 @@ class PackScanTest {
         Assumptions.assumeTrue(Files.isDirectory(gameDir.resolve("mods")));
 
         // The CurseForge launcher keeps libraries in Install/libraries beside Instances/
-        Path libraries = gameDir.getParent().getParent().resolve("Install").resolve("libraries");
+        String librariesDir = System.getProperty("linkwright.libraries", "");
+        Path libraries = librariesDir.isBlank()
+                ? gameDir.getParent().getParent().resolve("Install").resolve("libraries") : Paths.get(librariesDir);
+        Dist dist = "server".equals(System.getProperty("linkwright.dist")) ? Dist.SERVER : Dist.CLIENT;
         String neoForge = System.getProperty("linkwright.neoforge", "21.1.265");
         List<Path> jars = NeoForgeJars.locate(libraries, System.getProperty("linkwright.mc", "1.21.1"),
-                System.getProperty("linkwright.neoform", "20240808.144430"), neoForge, Dist.CLIENT);
+                System.getProperty("linkwright.neoform", "20240808.144430"), neoForge, dist);
         System.out.println("Platform jars: " + jars);
-        NeoForgePlatform platform = new NeoForgePlatform(gameDir, Dist.CLIENT, neoForge, jars);
+        NeoForgePlatform platform = new NeoForgePlatform(gameDir, dist, neoForge, jars);
 
         long start = System.nanoTime();
         Linkwright.Analysis analysis = Linkwright.analyze(platform, LinkwrightConfig.defaults());

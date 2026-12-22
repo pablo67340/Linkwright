@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +32,7 @@ class PatchTypesTest {
     private Linkwright.Analysis analysis;
     private Map<String, byte[]> modbNew;
     private Map<String, byte[]> moda;
+    private LinkwrightConfig config = LinkwrightConfig.defaults();
 
     private void build(Map<String, String> modbOld, Map<String, String> modbNewSources, Map<String, String> modaSources,
                        Map<String, String> modaResources) throws Exception {
@@ -41,8 +43,8 @@ class PatchTypesTest {
         TestMods.jar(mods.resolve("modb.jar"), modbNew, TestMods.toml("modb", "3.0", ""), Map.of());
         TestMods.jar(mods.resolve("moda.jar"), moda,
                 TestMods.toml("moda", "1.0", TestMods.requires("moda", "modb", "[1,2)")), modaResources);
-        analysis = Linkwright.analyze(new TestPlatform(mods), LinkwrightConfig.defaults());
-        System.out.println(ReportWriter.render(LinkwrightConfig.defaults(), "Test", "client",
+        analysis = Linkwright.analyze(new TestPlatform(mods), config);
+        System.out.println(ReportWriter.render(config, "Test", "client",
                 analysis.result.reports, null, analysis.warnings));
     }
 
@@ -336,5 +338,151 @@ class PatchTypesTest {
         assertEquals(PairReport.Decision.REFUSED, report().decision);
         assertTrue(report().problems.toString().contains("c.Base is not installed"), report().problems.toString());
         assertEquals(0, count(ImplBridge.class));
+    }
+
+    /** The NeoForge 21.1.265 event getters Curios 9.6 calls, on an event whose root class is in a library. */
+    @Test
+    void refusesAMemberOnlyAnInvisibleSupertypeCouldSupply() throws Exception {
+        Map<String, byte[]> lib = TestMods.compile(temp, Map.of("lib.Event", "package lib; public class Event { }"), Map.of());
+        Map<String, byte[]> old = TestMods.compile(temp, Map.of("b.LootEvent",
+                "package b; public class LootEvent extends lib.Event { public Object getEntity() { return \"e\"; } }"), lib);
+        modbNew = TestMods.compile(temp, Map.of("b.LootEvent", "package b; public class LootEvent extends lib.Event { }"), lib);
+        Map<String, byte[]> classpath = new java.util.HashMap<>(old);
+        classpath.putAll(lib);
+        moda = TestMods.compile(temp, Map.of("a.User",
+                "package a; public class User { public static Object run(b.LootEvent e) { return e.getEntity(); } }"), classpath);
+        analyzeJars();
+
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+        assertTrue(report().problems.toString().contains("cannot be confirmed"), report().problems.toString());
+    }
+
+    @Test
+    void looksUpMembersOfLibrariesTheLauncherRunsOn() throws Exception {
+        Map<String, byte[]> asm = new java.util.HashMap<>();
+        Path asmJar = Path.of(org.objectweb.asm.ClassVisitor.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        try (java.util.jar.JarFile jar = new java.util.jar.JarFile(asmJar.toFile())) {
+            for (java.util.jar.JarEntry entry : java.util.Collections.list(jar.entries())) {
+                if (entry.getName().endsWith(".class") && !entry.getName().endsWith("module-info.class")) {
+                    asm.put(entry.getName().substring(0, entry.getName().length() - 6), jar.getInputStream(entry).readAllBytes());
+                }
+            }
+        }
+        String visitor = "package b; public class Visitor extends org.objectweb.asm.ClassVisitor { public Visitor() { super(589824); } }";
+        Map<String, byte[]> old = TestMods.compile(temp, Map.of("b.Visitor", visitor), asm);
+        modbNew = TestMods.compile(temp, Map.of("b.Visitor", visitor), asm);
+        Map<String, byte[]> classpath = new java.util.HashMap<>(old);
+        classpath.putAll(asm);
+        moda = TestMods.compile(temp, Map.of("a.User",
+                "package a; public class User { public static Object run() { return new b.Visitor().getDelegate(); } }"), classpath);
+        analyzeJars();
+
+        assertEquals(PairReport.Decision.APPROVED, report().decision, report().problems.toString());
+        assertEquals(0, report().unverifiable);
+    }
+
+    private static final String OLD_REGISTRY = """
+            package com.modb.core.index;
+            public class FluidRegistry {
+                public static Object FRYING_OIL = "oil";
+                public static String bucket(String fluid) { return fluid + " bucket"; }
+                public static void register() {}
+            }""";
+
+    private static final String RENAMED_REGISTRY = """
+            package com.modb.core.index;
+            public class %s {
+                public static Object FRYING_OIL = "new oil";
+                public static String bucket(String fluid) { return fluid + " pail"; }
+                public static void register() {}
+            }""";
+
+    private static final String OTHER_REGISTRY = """
+            package com.modb.core.index;
+            public class CBItems {
+                public static Object OIL_BOTTLE = "bottle";
+                public static void register() {}
+            }""";
+
+    private void buildRename(Map<String, String> modbNewSources, String body) throws Exception {
+        build(Map.of("com.modb.core.index.FluidRegistry", OLD_REGISTRY),
+                modbNewSources,
+                Map.of("a.User", """
+                        package a;
+                        import com.modb.core.index.FluidRegistry;
+                        public class User {
+                            public static String run() {
+                                %s
+                            }
+                        }""".formatted(body)), Map.of());
+    }
+
+    @Test
+    void followsARenamedClass() throws Exception {
+        buildRename(Map.of("com.modb.core.index.CBFluids", RENAMED_REGISTRY.formatted("CBFluids"),
+                        "com.modb.core.index.CBItems", OTHER_REGISTRY),
+                "FluidRegistry.register(); return FluidRegistry.FRYING_OIL + \"|\" + FluidRegistry.bucket(\"lava\");");
+        assertEquals("new oil|lava pail", runApproved());
+        assertEquals(1, count(ClassMove.class));
+        String described = analysis.result.patches.get(0).describe();
+        assertTrue(described.contains("com.modb.core.index.FluidRegistry is now com.modb.core.index.CBFluids (renamed, matched on FRYING_OIL, bucket())"),
+                described);
+    }
+
+    @Test
+    void refusesARenameWhenTwoClassesMatch() throws Exception {
+        buildRename(Map.of("com.modb.core.index.CBFluids", RENAMED_REGISTRY.formatted("CBFluids"),
+                        "com.modb.core.index.CBLiquids", RENAMED_REGISTRY.formatted("CBLiquids")),
+                "return String.valueOf(FluidRegistry.FRYING_OIL);");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    @Test
+    void refusesARenameWithNothingToTellClassesApart() throws Exception {
+        buildRename(Map.of("com.modb.core.index.CBFluids", RENAMED_REGISTRY.formatted("CBFluids")),
+                "FluidRegistry.register(); return \"done\";");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    @Test
+    void refusesARenameWhenAMemberChangedStaticness() throws Exception {
+        buildRename(Map.of("com.modb.core.index.CBFluids", """
+                        package com.modb.core.index;
+                        public class CBFluids { public Object FRYING_OIL = "oil"; }"""),
+                "return String.valueOf(FluidRegistry.FRYING_OIL);");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    @Test
+    void refusesARenameIntoAnotherPackage() throws Exception {
+        buildRename(Map.of("com.modb.core.registry.CBFluids", RENAMED_REGISTRY.formatted("CBFluids")
+                        .replace("package com.modb.core.index;", "package com.modb.core.registry;")),
+                "return String.valueOf(FluidRegistry.FRYING_OIL);");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    @Test
+    void refusesARenameWhenTheOldNameIsAlsoAString() throws Exception {
+        buildRename(Map.of("com.modb.core.index.CBFluids", RENAMED_REGISTRY.formatted("CBFluids")),
+                "String reflective = \"com.modb.core.index.FluidRegistry\"; return String.valueOf(FluidRegistry.FRYING_OIL);");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    @Test
+    void leavesRenamesAloneWhenTurnedOff() throws Exception {
+        config = new LinkwrightConfig(LinkwrightConfig.Mode.AUTO, true, true, true, false, Set.of(), Set.of());
+        buildRename(Map.of("com.modb.core.index.CBFluids", RENAMED_REGISTRY.formatted("CBFluids")),
+                "return String.valueOf(FluidRegistry.FRYING_OIL);");
+        assertEquals(PairReport.Decision.REFUSED, report().decision);
+    }
+
+    private void analyzeJars() throws Exception {
+        Path mods = Files.createDirectories(temp.resolve("mods"));
+        TestMods.jar(mods.resolve("modb.jar"), modbNew, TestMods.toml("modb", "3.0", ""), Map.of());
+        TestMods.jar(mods.resolve("moda.jar"), moda,
+                TestMods.toml("moda", "1.0", TestMods.requires("moda", "modb", "[1,2)")), Map.of());
+        analysis = Linkwright.analyze(new TestPlatform(mods), LinkwrightConfig.defaults());
+        System.out.println(ReportWriter.render(LinkwrightConfig.defaults(), "Test", "client",
+                analysis.result.reports, null, analysis.warnings));
     }
 }

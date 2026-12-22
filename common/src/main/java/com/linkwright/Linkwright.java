@@ -187,7 +187,7 @@ public final class Linkwright {
                 indexed.add(loaderJar);
             }
             Hierarchy hierarchy = new Hierarchy(new ClassIndex(indexed), platform.names());
-            LinkChecker checker = new LinkChecker(hierarchy);
+            LinkChecker checker = new LinkChecker(hierarchy, config.followRenames());
             List<PairReport> reports = new ArrayList<>();
             Map<String, List<String>> overrides = new LinkedHashMap<>();
             Map<String, Set<String>> approvedAll = new LinkedHashMap<>();

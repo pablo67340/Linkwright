@@ -23,7 +23,7 @@ public final class ForgeJars {
         List<Path> jars = new ArrayList<>();
         if (libraryDir == null || mcVersion == null || forgeVersion == null) {
             LwLog.debug("Minecraft jars not located (libraries=" + libraryDir + ", mc=" + mcVersion + ", mcp="
-                    + mcpVersion + ", forge=" + forgeVersion + "); vanilla links will be assumed present");
+                    + mcpVersion + ", forge=" + forgeVersion + "); rules whose checks pass through vanilla classes will be refused");
             return jars;
         }
         String side = dist == Dist.CLIENT ? "client" : "server";

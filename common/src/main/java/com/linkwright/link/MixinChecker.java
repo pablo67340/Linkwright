@@ -175,8 +175,9 @@ final class MixinChecker {
             return;
         }
         pass.resolution(resolution);
-        if (resolution == Hierarchy.Resolution.MISSING) {
-            pass.problem(Problem.Kind.MIXIN_MEMBER, owner.replace('/', '.') + "." + rest, where, "named in an @At target");
+        if (resolution != Hierarchy.Resolution.FOUND) {
+            pass.problem(Problem.Kind.MIXIN_MEMBER, owner.replace('/', '.') + "." + rest, where, "named in an @At target"
+                    + (resolution == Hierarchy.Resolution.UNKNOWN ? "; " + LinkChecker.UNCONFIRMED : ""));
         }
     }
 
@@ -185,8 +186,9 @@ final class MixinChecker {
         for (String target : targets) {
             Hierarchy.Resolution resolution = lookup.apply(target);
             pass.resolution(resolution);
-            if (resolution == Hierarchy.Resolution.MISSING) {
-                pass.problem(Problem.Kind.MIXIN_MEMBER, target.replace('/', '.') + "." + member, where, null);
+            if (resolution != Hierarchy.Resolution.FOUND) {
+                pass.problem(Problem.Kind.MIXIN_MEMBER, target.replace('/', '.') + "." + member, where,
+                        resolution == Hierarchy.Resolution.UNKNOWN ? LinkChecker.UNCONFIRMED : null);
             }
         }
     }
